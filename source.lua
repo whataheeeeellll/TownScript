@@ -1,4 +1,4 @@
---v1.5: +no scope sway when aiming
+--v1.6: custom friend system via middle-click
 
 if game.PlaceId ~= 4991214437 then return end
 
@@ -38,10 +38,8 @@ for _, v in pairs(game:GetDescendants()) do
         v.CastShadow = false
         v.Material = Enum.Material.Plastic
         v.Reflectance = 0
-
     elseif v:IsA("Decal") then
         v.Transparency = 1
-
     elseif v:IsA("ParticleEmitter") or v:IsA("Trail") then
         v.Lifetime = NumberRange.new(0)
     end
@@ -59,10 +57,8 @@ workspace.DescendantAdded:Connect(function(child)
             or child:IsA("Smoke")
             or child:IsA("Fire")
             or child:IsA("Beam") then
-
             RunService.Heartbeat:Wait()
             child:Destroy()
-
         elseif child:IsA("BasePart") then
             child.CastShadow = false
         end
@@ -70,16 +66,12 @@ workspace.DescendantAdded:Connect(function(child)
 end)
 
 local playerData = {}
+local friendsList = {} -- Tracks players added via middle mouse button
 
 local HIGHLIGHT_TRANSPARENCY = 0.5
-local FORCEFIELD_COLOR = Color3.fromRGB(0, 255, 0)
-
-local function getTeamColor(player)
-    if player.Team and player.Team.TeamColor then
-        return player.Team.TeamColor.Color
-    end
-    return Color3.fromRGB(128, 128, 128)
-end
+local FORCEFIELD_COLOR = Color3.fromRGB(255, 255, 0) -- Yellow for ForceField
+local FRIEND_COLOR = Color3.fromRGB(0, 255, 0)      -- Green for Friends
+local DEFAULT_ESP_COLOR = Color3.fromRGB(255, 255, 255) -- Default white color for players
 
 local function hasForceField(character)
     for _, child in pairs(character:GetChildren()) do
@@ -91,10 +83,13 @@ local function hasForceField(character)
 end
 
 local function getColorForCharacter(character, player)
+    if friendsList[player] then
+        return FRIEND_COLOR
+    end
     if hasForceField(character) then
         return FORCEFIELD_COLOR
     end
-    return getTeamColor(player)
+    return DEFAULT_ESP_COLOR
 end
 
 local function updateHighlightColor(player)
@@ -155,7 +150,6 @@ local function cleanupPlayerData(player)
     if data.nametag then data.nametag:Destroy() end
     if data.descendantAddedConn then data.descendantAddedConn:Disconnect() end
     if data.descendantRemovingConn then data.descendantRemovingConn:Disconnect() end
-    if data.teamConn then data.teamConn:Disconnect() end
     if data.destroyingConn then data.destroyingConn:Disconnect() end
     
     playerData[player] = nil
@@ -192,10 +186,6 @@ local function createESP(player, character)
         end
     end)
 
-    local teamConn = player:GetPropertyChangedSignal("Team"):Connect(function()
-        updateHighlightColor(player)
-    end)
-
     local destroyingConn = character.Destroying:Connect(function()
         cleanupPlayerData(player)
     end)
@@ -205,7 +195,6 @@ local function createESP(player, character)
         nametag = nametag,
         descendantAddedConn = descendantAddedConn,
         descendantRemovingConn = descendantRemovingConn,
-        teamConn = teamConn,
         destroyingConn = destroyingConn,
         character = character
     }
@@ -233,6 +222,7 @@ end
 Players.PlayerAdded:Connect(onPlayerAdded)
 
 Players.PlayerRemoving:Connect(function(player)
+    friendsList[player] = nil
     cleanupPlayerData(player)
 end)
 
@@ -279,30 +269,20 @@ fovStroke.Transparency = 1
 local fovTween = nil
 
 local function showFOVCircle()
-    if fovTween then
-        fovTween:Cancel()
-    end
-    
+    if fovTween then fovTween:Cancel() end
     fovCircle.Enabled = true
-    
     fovTween = TweenService:Create(fovStroke, TweenInfo.new(FOV_ANIMATION_SPEED, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
         Transparency = 0
     })
-    
     fovTween:Play()
 end
 
 local function hideFOVCircle()
-    if fovTween then
-        fovTween:Cancel()
-    end
-    
+    if fovTween then fovTween:Cancel() end
     fovTween = TweenService:Create(fovStroke, TweenInfo.new(FOV_ANIMATION_SPEED, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
         Transparency = 1
     })
-    
     fovTween:Play()
-    
     fovTween.Completed:Connect(function()
         if fovStroke.Transparency >= 0.99 then
             fovCircle.Enabled = false
@@ -319,13 +299,7 @@ local MAX_DISTANCE = 500
 local SMOOTHNESS = 0.1
 
 local BODY_PARTS_PRIORITY = {
-    "Head",
-    "Torso",
-    "HumanoidRootPart",
-    "Left Arm",
-    "Right Arm",
-    "Left Leg",
-    "Right Leg"
+    "Head", "Torso", "HumanoidRootPart", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
 }
 
 local function isAlive(character)
@@ -337,8 +311,7 @@ local function isAlive(character)
 end
 
 local function isCharacterValid(character)
-    if not character then return false end
-    if not character.Parent then return false end
+    if not character or not character.Parent then return false end
     return true
 end
 
@@ -346,35 +319,27 @@ local function isOnScreen(targetPart)
     if not targetPart or not targetPart.Parent then return false end
     local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
     if not onScreen then return false end
-    
     local screenSize = Camera.ViewportSize
     if screenPos.X < 0 or screenPos.X > screenSize.X then return false end
     if screenPos.Y < 0 or screenPos.Y > screenSize.Y then return false end
-    
     return true
 end
 
 local function isInFOV(targetPart)
     if not targetPart or not targetPart.Parent then return false end
-    
     local screenPos, onScreen = Camera:WorldToViewportPoint(targetPart.Position)
     if not onScreen then return false end
-    
     local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-    local distanceFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
-    
-    return distanceFromCenter <= FOV_RADIUS
+    return (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude <= FOV_RADIUS
 end
 
 local function isInRange(targetPart)
     if not targetPart then return false end
-    local distance = (targetPart.Position - Camera.CFrame.Position).Magnitude
-    return distance <= MAX_DISTANCE
+    return (targetPart.Position - Camera.CFrame.Position).Magnitude <= MAX_DISTANCE
 end
 
 local function hasLineOfSight(targetPart, targetCharacter)
     if not targetPart or not targetPart.Parent then return false end
-    
     local origin = Camera.CFrame.Position
     local targetPos = targetPart.Position
     local direction = (targetPos - origin)
@@ -386,47 +351,27 @@ local function hasLineOfSight(targetPart, targetCharacter)
     rayParams.IgnoreWater = true
     
     local ignoreList = {}
-    
-    if LocalPlayer.Character then
-        table.insert(ignoreList, LocalPlayer.Character)
-    end
-    
-    if targetCharacter and targetCharacter.Parent then
-        table.insert(ignoreList, targetCharacter)
-    end
-    
+    if LocalPlayer.Character then table.insert(ignoreList, LocalPlayer.Character) end
+    if targetCharacter and targetCharacter.Parent then table.insert(ignoreList, targetCharacter) end
     rayParams.FilterDescendantsInstances = ignoreList
     
     local currentPos = origin
     local remainingDist = distance
-    local maxIterations = 100
     local iterations = 0
     
-    while remainingDist > 0.01 and iterations < maxIterations do
+    while remainingDist > 0.01 and iterations < 100 do
         iterations = iterations + 1
-        
         local rayResult = workspace:Raycast(currentPos, direction * remainingDist, rayParams)
-        
-        if not rayResult then
-            return true
-        end
+        if not rayResult then return true end
         
         local hitPart = rayResult.Instance
-        local hitPos = rayResult.Position
+        if hitPart:IsDescendantOf(targetCharacter) then return true end
+        if hitPart.CanCollide then return false end
         
-        if hitPart:IsDescendantOf(targetCharacter) then
-            return true
-        end
-        
-        if hitPart.CanCollide then
-            return false
-        end
-        
-        local hitDist = (hitPos - currentPos).Magnitude
-        currentPos = hitPos + direction * 0.01
+        local hitDist = (rayResult.Position - currentPos).Magnitude
+        currentPos = rayResult.Position + direction * 0.01
         remainingDist = remainingDist - hitDist - 0.01
     end
-    
     return true
 end
 
@@ -438,11 +383,8 @@ local function hasGunScript(character)
             if gunScript and gunScript:IsA("LocalScript") then
                 task.spawn(function()
                     local startTime = tick()
-                    local found = false
-                    
-                    while tick() - startTime < 1 and not found do
+                    while tick() - startTime < 1 do
                         task.wait(0.1)
-                        
                         local attachmentFolder = child:FindFirstChild("AttachmentFolder")
                         if attachmentFolder then
                             for _, item in pairs(attachmentFolder:GetChildren()) do
@@ -451,8 +393,7 @@ local function hasGunScript(character)
                                     local aimSway = stats:FindFirstChild("AimSway")
                                     if aimSway and aimSway:IsA("NumberValue") then
                                         aimSway.Value = 0
-                                        found = true
-                                        break
+                                        return
                                     end
                                 end
                             end
@@ -468,21 +409,14 @@ end
 
 local function getPartPriority(partName)
     for index, priorityName in ipairs(BODY_PARTS_PRIORITY) do
-        if partName == priorityName then
-            return index
-        end
+        if partName == priorityName then return index end
     end
     return #BODY_PARTS_PRIORITY + 1
 end
 
 local function findBestTargetPart(character)
-    if not isCharacterValid(character) or not isAlive(character) then
-        return nil
-    end
-    
-    if hasForceField(character) then
-        return nil
-    end
+    if not isCharacterValid(character) or not isAlive(character) then return nil end
+    if hasForceField(character) then return nil end
     
     local bestPart = nil
     local bestPriority = #BODY_PARTS_PRIORITY + 1
@@ -499,17 +433,6 @@ local function findBestTargetPart(character)
             end
         end
     end
-    
-    if not bestPart then
-        for _, child in pairs(character:GetChildren()) do
-            if child:IsA("BasePart") and child.Parent then
-                if isOnScreen(child) and isInFOV(child) and isInRange(child) and hasLineOfSight(child, character) then
-                    return child
-                end
-            end
-        end
-    end
-    
     return bestPart
 end
 
@@ -519,16 +442,14 @@ local function findTarget()
     local closestPlayer = nil
     local closestDistance = math.huge
     local closestPart = nil
-    
     local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
     
     for _, player in pairs(Players:GetPlayers()) do
         if player == LocalPlayer then continue end
+        if friendsList[player] then continue end -- Skip friends
         
         local character = player.Character
-        if not isCharacterValid(character) then continue end
-        if not isAlive(character) then continue end
-        if hasForceField(character) then continue end
+        if not isCharacterValid(character) or not isAlive(character) or hasForceField(character) then continue end
         
         local bestPart = findBestTargetPart(character)
         if not bestPart then continue end
@@ -546,27 +467,14 @@ local function findTarget()
     return closestPlayer, closestPart
 end
 
-local function isPartStillValid(character, part)
-    if not character or not character.Parent then return false end
-    if not part or not part.Parent then return false end
-    if not isAlive(character) then return false end
-    if hasForceField(character) then return false end
-    if not isOnScreen(part) then return false end
-    if not isInFOV(part) then return false end
-    if not isInRange(part) then return false end
-    if not hasLineOfSight(part, character) then return false end
-    return true
-end
-
 local function updateTargetPart()
-    if not currentTarget or not currentTarget.Character then
+    if not currentTarget or not currentTarget.Character or friendsList[currentTarget] then
         currentTarget = nil
         currentTargetPart = nil
         return
     end
     
     local character = currentTarget.Character
-    
     if not isCharacterValid(character) or not isAlive(character) or hasForceField(character) then
         currentTarget = nil
         currentTargetPart = nil
@@ -574,17 +482,11 @@ local function updateTargetPart()
     end
     
     local bestPart = findBestTargetPart(character)
-    
     if bestPart then
         if not currentTargetPart or not currentTargetPart.Parent then
             currentTargetPart = bestPart
         else
-            local currentPriority = getPartPriority(currentTargetPart.Name)
-            local bestPriority = getPartPriority(bestPart.Name)
-            
-            if bestPriority < currentPriority then
-                currentTargetPart = bestPart
-            elseif bestPriority == currentPriority and bestPart ~= currentTargetPart then
+            if getPartPriority(bestPart.Name) < getPartPriority(currentTargetPart.Name) then
                 currentTargetPart = bestPart
             end
         end
@@ -594,47 +496,8 @@ local function updateTargetPart()
     end
 end
 
-local function onHumanoidDied(player)
-    if currentTarget == player then
-        currentTarget = nil
-        currentTargetPart = nil
-    end
-end
-
-for _, player in pairs(Players:GetPlayers()) do
-    if player ~= LocalPlayer then
-        local function onCharacterAdded(character)
-            local humanoid = character:WaitForChild("Humanoid", 5)
-            if humanoid then
-                humanoid.Died:Connect(function()
-                    onHumanoidDied(player)
-                end)
-            end
-        end
-        
-        player.CharacterAdded:Connect(onCharacterAdded)
-        if player.Character then
-            onCharacterAdded(player.Character)
-        end
-    end
-end
-
-Players.PlayerAdded:Connect(function(player)
-    if player == LocalPlayer then return end
-    player.CharacterAdded:Connect(function(character)
-        local humanoid = character:WaitForChild("Humanoid", 5)
-        if humanoid then
-            humanoid.Died:Connect(function()
-                onHumanoidDied(player)
-            end)
-        end
-    end)
-end)
-
 local function updateFOVVisibility()
-    local hasWeapon = hasGunScript(LocalPlayer.Character or {})
-    
-    if hasWeapon then
+    if hasGunScript(LocalPlayer.Character or {}) then
         showFOVCircle()
     else
         hideFOVCircle()
@@ -643,59 +506,30 @@ end
 
 LocalPlayer.CharacterAdded:Connect(function(character)
     updateFOVVisibility()
-    
-    character.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then
-            task.wait(0.1)
-            updateFOVVisibility()
-        end
-    end)
-    
-    character.ChildRemoved:Connect(function(child)
-        if child:IsA("Tool") then
-            task.wait(0.1)
-            updateFOVVisibility()
-        end
-    end)
+    character.ChildAdded:Connect(function(child) if child:IsA("Tool") then task.wait(0.1) updateFOVVisibility() end end)
+    character.ChildRemoved:Connect(function(child) if child:IsA("Tool") then task.wait(0.1) updateFOVVisibility() end end)
 end)
 
 if LocalPlayer.Character then
     updateFOVVisibility()
-    
-    LocalPlayer.Character.ChildAdded:Connect(function(child)
-        if child:IsA("Tool") then
-            task.wait(0.1)
-            updateFOVVisibility()
-        end
-    end)
-    
-    LocalPlayer.Character.ChildRemoved:Connect(function(child)
-        if child:IsA("Tool") then
-            task.wait(0.1)
-            updateFOVVisibility()
-        end
-    end)
+    LocalPlayer.Character.ChildAdded:Connect(function(child) if child:IsA("Tool") then task.wait(0.1) updateFOVVisibility() end end)
+    LocalPlayer.Character.ChildRemoved:Connect(function(child) if child:IsA("Tool") then task.wait(0.1) updateFOVVisibility() end end)
 end
 
 local function enableAimbot()
     if aimbotEnabled then return end
     aimbotEnabled = true
-    
     currentTarget, currentTargetPart = findTarget()
     
-    aimConnection = RunService.RenderStepped:Connect(function(deltaTime)
+    aimConnection = RunService.RenderStepped:Connect(function()
         if not aimbotEnabled then return end
-        
         if not hasGunScript(LocalPlayer.Character or {}) then
             currentTarget = nil
             currentTargetPart = nil
             return
         end
         
-        if currentTarget then
-            updateTargetPart()
-        end
-        
+        if currentTarget then updateTargetPart() end
         if not currentTarget or not currentTargetPart then
             currentTarget, currentTargetPart = findTarget()
         end
@@ -711,7 +545,6 @@ local function disableAimbot()
     aimbotEnabled = false
     currentTarget = nil
     currentTargetPart = nil
-    
     if aimConnection then
         aimConnection:Disconnect()
         aimConnection = nil
@@ -719,10 +552,28 @@ local function disableAimbot()
 end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    
     if input.UserInputType == Enum.UserInputType.MouseButton2 then
         enableAimbot()
+    elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
+        local mouse = LocalPlayer:GetMouse()
+        local target = mouse.Target
+        if target then
+            for _, player in pairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer and player.Character and target:IsDescendantOf(player.Character) then
+                    if friendsList[player] then
+                        friendsList[player] = nil
+                    else
+                        friendsList[player] = true
+                        if currentTarget == player then
+                            currentTarget = nil
+                            currentTargetPart = nil
+                        end
+                    end
+                    updateHighlightColor(player)
+                    break
+                end
+            end
+        end
     end
 end)
 
