@@ -1,4 +1,4 @@
---v1.6: custom friend system via middle-click
+--v1.7: +equipped tool display
 
 if game.PlaceId ~= 4991214437 then return end
 
@@ -66,12 +66,12 @@ workspace.DescendantAdded:Connect(function(child)
 end)
 
 local playerData = {}
-local friendsList = {} -- Tracks players added via middle mouse button
+local friendsList = {}
 
 local HIGHLIGHT_TRANSPARENCY = 0.5
-local FORCEFIELD_COLOR = Color3.fromRGB(255, 255, 0) -- Yellow for ForceField
-local FRIEND_COLOR = Color3.fromRGB(0, 255, 0)      -- Green for Friends
-local DEFAULT_ESP_COLOR = Color3.fromRGB(255, 255, 255) -- Default white color for players
+local FORCEFIELD_COLOR = Color3.fromRGB(255, 255, 0)
+local FRIEND_COLOR = Color3.fromRGB(0, 255, 0)
+local DEFAULT_ESP_COLOR = Color3.fromRGB(255, 255, 255)
 
 local function hasForceField(character)
     for _, child in pairs(character:GetChildren()) do
@@ -113,11 +113,24 @@ local function updateHighlightColor(player)
     end
 end
 
+local function updateToolLabel(character, toolLabel)
+    if not character or not toolLabel then return end
+    
+    local tool = character:FindFirstChildOfClass("Tool")
+    if tool then
+        toolLabel.Text = tool.Name
+        toolLabel.Visible = true
+    else
+        toolLabel.Text = ""
+        toolLabel.Visible = false
+    end
+end
+
 local function createNametag(character, player)
     local billboard = Instance.new("BillboardGui")
     billboard.Name = "ESP_Nametag"
     billboard.AlwaysOnTop = true
-    billboard.Size = UDim2.new(0, 200, 0, 30)
+    billboard.Size = UDim2.new(0, 200, 0, 40)
     billboard.StudsOffset = Vector3.new(0, 1.5, 0)
     billboard.MaxDistance = 9e9
     billboard.Parent = character
@@ -127,9 +140,17 @@ local function createNametag(character, player)
         billboard.Adornee = head
     end
 
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    listLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+    listLayout.Padding = UDim.new(0, 2)
+    listLayout.Parent = billboard
+
     local nameLabel = Instance.new("TextLabel")
     nameLabel.Name = "Name"
-    nameLabel.Size = UDim2.new(1, 0, 1, 0)
+    nameLabel.LayoutOrder = 1
+    nameLabel.Size = UDim2.new(1, 0, 0, 16)
     nameLabel.BackgroundTransparency = 1
     nameLabel.TextColor3 = getColorForCharacter(character, player)
     nameLabel.TextStrokeTransparency = 0.3
@@ -138,6 +159,34 @@ local function createNametag(character, player)
     nameLabel.Font = Enum.Font.GothamBold
     nameLabel.TextSize = 14
     nameLabel.Parent = billboard
+
+    local toolLabel = Instance.new("TextLabel")
+    toolLabel.Name = "Tool"
+    toolLabel.LayoutOrder = 2
+    toolLabel.Size = UDim2.new(1, 0, 0, 14)
+    toolLabel.BackgroundTransparency = 1
+    toolLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    toolLabel.TextStrokeTransparency = 0.3
+    toolLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
+    toolLabel.Font = Enum.Font.Gotham
+    toolLabel.TextSize = 12
+    toolLabel.Parent = billboard
+
+    updateToolLabel(character, toolLabel)
+
+    character.ChildAdded:Connect(function(child)
+        if child:IsA("Tool") then
+            task.wait()
+            updateToolLabel(character, toolLabel)
+        end
+    end)
+
+    character.ChildRemoved:Connect(function(child)
+        if child:IsA("Tool") then
+            task.wait()
+            updateToolLabel(character, toolLabel)
+        end
+    end)
 
     return billboard
 end
@@ -446,7 +495,7 @@ local function findTarget()
     
     for _, player in pairs(Players:GetPlayers()) do
         if player == LocalPlayer then continue end
-        if friendsList[player] then continue end -- Skip friends
+        if friendsList[player] then continue end
         
         local character = player.Character
         if not isCharacterValid(character) or not isAlive(character) or hasForceField(character) then continue end
